@@ -1,23 +1,28 @@
-from utilities import load_json, save_json, strong_password, hash_text, isOverdue
+from utilities import load_json, save_json, strong_password, hash_text, isOverdue, CATEGORIES, BREAKDOWN_RULES
 import hashlib
 import os
 import json
 from datetime import datetime
-from flask import Flask, jsonify, request, flash, redirect, url_for
+import dateparser
+from flask import Flask, jsonify, request, flash, redirect, url_for, session
 
 FILE_NAME = "tasks.txt"
 USER_FILE = "users.json"
 TASKS_FILE = "tasks.json"
 
+
 app = Flask(__name__)
+app.secret_key = "hho"
 
 @app.route('/')
 def home():
     return jsonify({"message": "Hello World"}), 200
 
+
 @app.route('/status', methods=['GET'])
 def status():
     return jsonify({"status": "ok"}), 200
+
 
 @app.route('/register', methods=['GET','POST'])
 def register():
@@ -39,18 +44,21 @@ def register():
         
         users[username] = {
             "password": hash_text(password),
-            "securityQuestion": hash_text(securityQuestion),
-            "securityAnswer": hash_text(securityAnswer)
+            "securityQuestion": hash_text(securityQuestion.lower()),
+            "securityAnswer": hash_text(securityAnswer.lower())
         }
 
         save_json(USER_FILE, users)
         flash("Account created successfully.")
-        return redirect('/')
+        return redirect('/login')
 
     return "register"
 
+
 @app.route("/login", methods=['GET','POST'])
 def login():
+    if 'user' not in session:
+        return redirect('/')
     users = load_json(USER_FILE, {})
 
     if request.method == 'POST':
@@ -58,6 +66,7 @@ def login():
         password = request.form.get("password")
 
         if username in users and hash_text(password) == users[username]["password"]:
+            session['user'] = username
             flash("Login successful")
             return redirect('/')
         else:
@@ -66,8 +75,18 @@ def login():
 
     return "login"
 
+
+@app.route('/logout', methods=['GET'])
+def logout():
+    session.clear()
+    return redirect('/')
+
+
 @app.route("/rest_password", methods=['GET', 'POST'])
 def rest_password():
+    if 'user' not in session:
+        return redirect('/')
+    
     users = load_json(TASKS_FILE, {})
 
     if request.method == 'POST':
@@ -78,7 +97,6 @@ def rest_password():
         if users:
             if username not in users:
                 return "User not found."
-                
 
         if users[username]["securityQuestion"] != hash_text(security_question) and users[username]["securityAnswer"] != hash_text(security_answer):
             return "Incorrect credentials"
@@ -94,6 +112,9 @@ def rest_password():
 
 @app.route("/show_tasks", methods=['GET', 'POST'])
 def show_tasks():
+    if 'user' not in session:
+        return redirect('/login')
+    
     tasks = load_json(TASKS_FILE, {})
     
     if not tasks:
@@ -113,7 +134,11 @@ def show_tasks():
 
 @app.route("/add_tasks", methods=['GET', 'POST'])
 def add_tasks():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
+    task = []
 
     if request.method == 'POST':
         title = request.form.get("title")
@@ -127,12 +152,14 @@ def add_tasks():
         except:
             due_date = "No deadline"
 
-        tasks.append({
+        task.append({
             "title": title,
             "completed": False,
             "priority": priority,
             "due_date": due_date,
         })
+        tasks[session['user']] = task
+
         save_json(TASKS_FILE, tasks)
         return"Task Add Successfully"
     
@@ -141,6 +168,9 @@ def add_tasks():
 
 @app.route("/remove_task", methods=['GET', 'POST'])
 def remove_task():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
 
     if request.method == 'POST':
@@ -157,6 +187,9 @@ def remove_task():
 
 @app.route("/edit_task", methods=['GET', 'POST'])
 def edit_task():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
 
     if request.method == 'POST':
@@ -178,6 +211,9 @@ def edit_task():
 
 @app.route("/mark_task_completed", methods=['GET', 'POST'])
 def mark_task_completed():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
 
     if request.method == 'POST':
@@ -192,6 +228,9 @@ def mark_task_completed():
 
 @app.route("/stats", methods=['GET'])
 def stats():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
 
     total = len(tasks)
@@ -204,6 +243,10 @@ def stats():
 
 @app.route("/search_tasks", methods=['GET', 'POST'])
 def search_tasks():
+    if 'user' not in session:
+        return redirect('/')
+    
+    
     tasks = load_json(TASKS_FILE, {})
 
     if request.method == 'POST':
@@ -215,12 +258,167 @@ def search_tasks():
 
 @app.route("/clear_completed", methods=['GET'])
 def clear_completed():
+    if 'user' not in session:
+        return redirect('/')
+    
     tasks = load_json(TASKS_FILE, {})
-
+ 
     tasks[:] = [task for task in tasks if not task["completed"]]
     save_json(tasks)
     return "Completed tasks successfully cleared"
 
 
+@app.route("/predict_category", methods=['GET'])
+def predict_category():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+
+    for category, keyword in CATEGORIES.items():
+        for word in keyword:
+            if word in tasks[session['user']['title']]:
+                return category
+            
+    return "General"
+    
+@app.route("/predict_priority", methods=['GET'])
+def predict_priority():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+
+    urgent_words = ['urgent', 'asap', 'immediately', 'tonight', 'today', 'tonight']
+
+    if any(word in tasks[session['user']['title']] for word in urgent_words):
+        return "High"
+    
+    if tasks[session['user']['due_date']] and tasks[session['user']['due_date']] != "No deadline":
+        days_left = (tasks[session['user']['due_date']] - datetime.now()).days
+
+    if days_left <= 1:
+        return "High"
+    elif days_left <= 3:
+        return "Medium"
+    
+    return "Low"
+
+
+@app.route("/parse_natura", methods=['GET'])
+def parse_natural_task():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+
+    parsed_date = dateparser.parse(tasks[session['user']], settings={'PREFER_DATES_FROM': 'future'})
+
+    title = tasks[session['user']]['title']
+    due = tasks[session['user']]['due_date']
+
+    if parsed_date:
+        due = parsed_date.strftime("%Y-%m-%d")
+        text = text.replace(parsed_date.strftime("%Y"), "").strip()
+
+    category = redirect('/predict_category')
+    priority = redirect('/predict_priority')
+
+    return {
+        "title": title,
+        "due": due,
+        "category": category,
+        "priority": priority,
+        "completed": False
+    }
+
+
+@app.route("/recommend_task", methods=['GET'])
+def recommend_task():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+    
+    pending = [task for task in tasks[session['user']] if not task['completed']]
+
+    def score(task):
+        score = 0
+        if task['priority'] == "High":
+            score += 3
+        elif task['priority'] == "Medium":
+            score += 2
+        
+        if task['due_date'] and task['due_date'] != "No deadline":
+            due = datetime.strptime(task["due_date"], "%Y-%m-%d")
+            days_left = (due - datetime.now()).days
+            score += max(0, 5 - days_left)
+        
+        return score
+    
+    if not pending:
+        return None
+    
+    # return score(pending)
+    task = [task['title'] for task in pending if score(task) <= 3]
+
+    return task
+
+
+@app.route("/breakdown_task", methods=['GET'])
+def breakdown_task():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+
+    for keyword, steps in BREAKDOWN_RULES.items():
+        if keyword in tasks[session['user']]['title']:
+            return steps
+        return ["Break tesk in smaller steps"]
+
+
+@app.route("/chatbot_response", methods=['GET', 'POST'])
+def chatbot_response():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+
+    if request.method == 'POST':
+        msg = request.form.get('message')
+
+        if "what should" in msg or next in msg:
+            task = redirect('/recommend_task')
+            return f"You should work on: {task[0] if task else "No pending tasks 🥳"}"
+        
+        if "overdue" in msg:
+            overdue = [task for task in tasks[session['user']] if not task['completed'] and task['due_date'] and datetime.strftime(task['due_date'], "%Y-%m-%d") < datetime.now()]
+            return f"You have {len(overdue)} overdue tasks."
+        
+        return " I can help you manage tasks 😊"
+
+
+@app.route("/detect_burnout", methods=['GET', 'POST'])
+def detect_burnout():
+    if 'user' not in session:
+        return redirect('/')
+    
+    tasks = load_json(TASKS_FILE, {})
+    overdue = 0
+    completed = 0
+
+    for task in tasks:
+        if task["completed"]:
+            completed += 1
+        elif task['due_date']:
+            due = datetime.strftime(task['due_date'], "%Y-%m-%d")
+            if due < datetime.now():
+                overdue += 1
+    
+    if overdue >= 3 and completed == 0:
+        return "⚠️ You may be overloaded. Consider postponing low-priority tasks."
+    
+    return None
 if __name__ == '__main__':
     app.run(debug=True)

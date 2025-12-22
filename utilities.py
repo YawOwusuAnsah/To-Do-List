@@ -3,6 +3,9 @@ import re
 import os
 import hashlib
 from datetime import datetime
+import dateparser
+
+
 def load_json(file, default):
     try:
         if os.path.exists(file):
@@ -34,3 +37,17 @@ def isOverdue(task):
 
     due = datetime.strptime(task["due_date"], "%Y-%m-%d")
     return due < datetime.now()
+
+
+CATEGORIES = {
+    "Study": ["study", "exam", "assignment", "homework", "revision", "project"],
+    "Work": ["meeting", "deadline", "report", "client", "email", "presentation"],
+    "Finance": ["pay", "bill", "rent", "bank", "tax"]
+}
+
+BREAKDOWN_RULES = {
+    "project": ["Plan requirement", "Design structure", "Implement cor logic", "Test & deploy"],
+    "exam": ["Review syllabus", "Practice problems", "Revise weak areas", "Solve past question"],
+    "assignment": ["Understand problem", "Write solution", "Review & submit"]
+}
+
